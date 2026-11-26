@@ -15,6 +15,7 @@ mod hand_written {
     mod floats;
     mod grid_percentage_rerun;
     mod initial_containing_block;
+    mod intrinsic_widths;
     mod measure;
     mod min_max_overrides;
     mod negative_available_space;
