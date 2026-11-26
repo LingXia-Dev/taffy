@@ -304,6 +304,9 @@ where
             // hoisted child list, and a box inside a hidden subtree is in no such list. Write the
             // final layout here so that it does not keep the layout from an earlier visible pass.
             self.taffy.nodes[node_id.into()].final_layout = Layout::with_order(0);
+            // Nothing is hoisted into a hidden node; a list from a visible pass would name boxes
+            // `round_layout` must not reach.
+            self.taffy.nodes[node_id.into()].hoisted_children.clear();
             return compute_hidden_layout(self, node_id);
         }
 

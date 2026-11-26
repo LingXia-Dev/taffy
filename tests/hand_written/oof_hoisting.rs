@@ -547,4 +547,38 @@ mod oof_hoisting {
             }
         }
     }
+
+    /// A containing block's hoisted list is cleared when it stops laying out out-of-flow boxes:
+    /// as a leaf, hidden itself, or inside a hidden ancestor. A stale list names a removed box
+    /// that `round_layout` would then visit.
+    #[test]
+    fn removing_a_hoisted_box_leaves_no_stale_hoisted_child() {
+        for case in ["leaf", "hidden", "hidden ancestor"] {
+            let mut tree: TaffyTree<()> = TaffyTree::new();
+            let abs = tree.new_leaf(Style { position: Position::Absolute, ..leaf_style(30.0, 30.0) }).unwrap();
+            let sibling = tree.new_leaf(leaf_style(10.0, 10.0)).unwrap();
+            let cb_style = Style { position: Position::Relative, ..leaf_style(50.0, 50.0) };
+            let cb = tree.new_with_children(cb_style.clone(), &[abs, sibling]).unwrap();
+            let wrapper = tree.new_with_children(leaf_style(100.0, 100.0), &[cb]).unwrap();
+            let root = tree.new_with_children(leaf_style(200.0, 200.0), &[wrapper]).unwrap();
+
+            tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+            assert_eq!(tree.hoisted_children(cb).unwrap(), &[abs]);
+
+            match case {
+                "leaf" => {
+                    tree.remove(sibling).unwrap();
+                }
+                "hidden" => {
+                    tree.set_style(cb, Style { display: Display::None, ..cb_style }).unwrap();
+                }
+                _ => {
+                    tree.set_style(wrapper, Style { display: Display::None, ..leaf_style(100.0, 100.0) }).unwrap();
+                }
+            }
+            tree.remove(abs).unwrap();
+            tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+            assert!(tree.hoisted_children(cb).unwrap().is_empty(), "{case}");
+        }
+    }
 }
