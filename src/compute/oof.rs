@@ -23,7 +23,7 @@ use crate::{AxisStaticEdge, BoxSizing, Direction};
 use super::common::scrollable_overflow::{
     ScrollableOverflowContainer, compute_scrollable_overflow_contribution, finalize_scrollable_overflow,
 };
-use super::common::sizing_keyword::resolve_absolute_sizing_keywords;
+use super::common::sizing_keyword::{resolve_absolute_min_max_sizing_keywords, resolve_absolute_sizing_keywords};
 
 /// Resolve the final static offset of an out-of-flow box from its static position, given the
 /// box's final size and resolved margins.
@@ -551,19 +551,16 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         .maybe_resolve(area_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
-    let mut min_size = child_style
-        .min_size()
-        .maybe_resolve(area_size, |val, basis| tree.calc(val, basis))
-        .maybe_apply_aspect_ratio(aspect_ratio)
-        .maybe_add(box_sizing_adjustment)
-        .or(padding_border_sum.map(Some))
-        .maybe_max(padding_border_sum);
-    let max_size = child_style
-        .max_size()
+    let min_size_style = child_style.min_size();
+    let max_size_style = child_style.max_size();
+    let mut min_size = min_size_style
         .maybe_resolve(area_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
-    let mut known_dimensions = style_size.maybe_clamp(min_size, max_size);
+    let mut max_size = max_size_style
+        .maybe_resolve(area_size, |val, basis| tree.calc(val, basis))
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment);
 
     let is_replaced = child_style.is_replaced();
     let is_table = child_style.is_table();
@@ -581,6 +578,27 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     let contain = child_style.contain();
 
     drop(child_style);
+
+    if min_size_style.width.is_sizing_keyword()
+        || min_size_style.height.is_sizing_keyword()
+        || max_size_style.width.is_sizing_keyword()
+        || max_size_style.height.is_sizing_keyword()
+    {
+        resolve_absolute_min_max_sizing_keywords(
+            tree,
+            candidate.node,
+            &mut min_size,
+            &mut max_size,
+            min_size_style,
+            max_size_style,
+            style_size,
+            area_size,
+            Rect { left, right, top, bottom },
+            margin,
+        );
+    }
+    let mut min_size = min_size.or(padding_border_sum.map(Some)).maybe_max(padding_border_sum);
+    let mut known_dimensions = style_size.maybe_clamp(min_size, max_size);
 
     // Static positions are relative to the containing block's border box: make them relative to
     // the inset-resolution area

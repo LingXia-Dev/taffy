@@ -25,7 +25,7 @@ use super::common::alignment::apply_alignment_fallback;
 use super::common::scrollable_overflow::{
     ScrollableOverflowContainer, compute_scrollable_overflow_contribution, finalize_scrollable_overflow,
 };
-use super::common::sizing_keyword::{SizingKeywordResolution, resolve_sizing_keyword};
+use super::common::sizing_keyword::{SizingKeywordResolution, resolve_min_max_sizing_keyword, resolve_sizing_keyword};
 
 /// The intermediate results of a flexbox calculation for a single item
 struct FlexItem {
@@ -40,10 +40,16 @@ struct FlexItem {
     /// The raw size style of this item. Used to detect and resolve sizing
     /// keywords (`min-content`, `max-content`, `fit-content`, `fit-content(...)`, and `stretch`)
     size_style: Size<Dimension>,
-    /// The minimum allowable size of this item
+    /// The minimum allowable size of this item. A sizing keyword is filled in once the item can
+    /// be measured: the main axis when the flex base size is determined, the cross axis when
+    /// the hypothetical cross size is.
     min_size: Size<Option<f32>>,
-    /// The maximum allowable size of this item
+    /// The maximum allowable size of this item (sizing keywords as for `min_size`)
     max_size: Size<Option<f32>>,
+    /// The raw min size style of this item. Used to detect and resolve sizing keywords
+    min_size_style: Size<Dimension>,
+    /// The raw max size style of this item. Used to detect and resolve sizing keywords
+    max_size_style: Size<Dimension>,
     /// The aspect ratio of this item
     aspect_ratio: Option<f32>,
     /// The cross-alignment of this item
@@ -882,6 +888,8 @@ fn generate_anonymous_flex_items(
                     aspect_ratio,
                 )
                 .maybe_add(box_sizing_adjustment),
+                min_size_style: child_style.min_size(),
+                max_size_style: child_style.max_size(),
                 aspect_ratio,
 
                 relative_inset: if child_style.position() == Position::Relative {
@@ -1018,8 +1026,8 @@ fn determine_flex_base_size(
         // Available space for child sizing (excluding the child's margins)
         // Min/max sizes transferred through the aspect ratio are taken into account here
         // https://github.com/w3c/csswg-drafts/issues/10997
-        let transferred_min_size = child.min_size.maybe_apply_aspect_ratio(child.aspect_ratio);
-        let transferred_max_size = child.max_size.maybe_apply_aspect_ratio(child.aspect_ratio);
+        let mut transferred_min_size = child.min_size.maybe_apply_aspect_ratio(child.aspect_ratio);
+        let mut transferred_max_size = child.max_size.maybe_apply_aspect_ratio(child.aspect_ratio);
         let child_min_cross = transferred_min_size.cross(dir);
         let child_max_cross = transferred_max_size.cross(dir);
 
@@ -1078,6 +1086,39 @@ fn determine_flex_base_size(
             .maybe_add(box_sizing_adjustment);
 
         drop(child_style);
+
+        // A min/max main size that is a sizing keyword is the item's content size under the
+        // keyword's constraint, measured with the same cross-axis inputs as the flex base size
+        let min_main_style = child.min_size_style.main(dir);
+        let max_main_style = child.max_size_style.main(dir);
+        if min_main_style.is_sizing_keyword() || max_main_style.is_sizing_keyword() {
+            let stretch_size = percent_resolution_main_size.maybe_sub(child.margin.main_axis_sum(dir));
+            let available_space = Size::MAX_CONTENT.with_cross(dir, cross_axis_available_space);
+            for (style, is_min) in [(min_main_style, true), (max_main_style, false)] {
+                if !style.is_sizing_keyword() {
+                    continue;
+                }
+                let size = resolve_min_max_sizing_keyword(
+                    tree,
+                    child.node,
+                    style,
+                    dir.main_axis(),
+                    child_known_dimensions,
+                    child_parent_size,
+                    available_space,
+                    stretch_size,
+                    percent_resolution_main_size,
+                    Line::FALSE,
+                );
+                if is_min {
+                    child.min_size.set_main(dir, size);
+                } else {
+                    child.max_size.set_main(dir, size);
+                }
+            }
+            transferred_min_size = child.min_size.maybe_apply_aspect_ratio(child.aspect_ratio);
+            transferred_max_size = child.max_size.maybe_apply_aspect_ratio(child.aspect_ratio);
+        }
 
         child.flex_basis = 'flex_basis: {
             // A. If the item has a definite used flex basis, that’s the flex base size.
@@ -2006,6 +2047,48 @@ fn determine_hypothetical_cross_size(
     for child in line.items.iter_mut() {
         let padding_border_sum = (child.padding + child.border).cross_axis_sum(constants.dir);
 
+        // The available space passed to the child excludes the child's margins
+        let child_available_main =
+            (constants.container_size.main(constants.dir) - child.margin.main_axis_sum(constants.dir)).max(0.0).into();
+
+        let cross_stretch_size = constants
+            .node_inner_size
+            .cross(constants.dir)
+            .map(|val| constants.divided_cross_space(val))
+            .maybe_sub(child.margin.cross_axis_sum(constants.dir))
+            .maybe_max(0.0);
+
+        // A min/max cross size that is a sizing keyword is the item's content size under the
+        // keyword's constraint at its used main size
+        let min_cross_style = child.min_size_style.cross(constants.dir);
+        let max_cross_style = child.max_size_style.cross(constants.dir);
+        if min_cross_style.is_sizing_keyword() || max_cross_style.is_sizing_keyword() {
+            let known_dimensions = Size::NONE.with_main(constants.dir, Some(child.target_size.main(constants.dir)));
+            let available_space = Size::MAX_CONTENT.with_main(constants.dir, child_available_main);
+            for (style, is_min) in [(min_cross_style, true), (max_cross_style, false)] {
+                if !style.is_sizing_keyword() {
+                    continue;
+                }
+                let size = resolve_min_max_sizing_keyword(
+                    tree,
+                    child.node,
+                    style,
+                    constants.dir.cross_axis(),
+                    known_dimensions,
+                    constants.node_inner_size,
+                    available_space,
+                    cross_stretch_size,
+                    constants.node_inner_size.cross(constants.dir),
+                    Line::FALSE,
+                );
+                if is_min {
+                    child.min_size.set_cross(constants.dir, size);
+                } else {
+                    child.max_size.set_cross(constants.dir, size);
+                }
+            }
+        }
+
         // An item that will be stretched to a line whose cross size is already known is not measured: its
         // hypothetical cross size would be used neither for the line nor for the item
         // (see `calculate_cross_size` and `determine_used_cross_size`)
@@ -2015,10 +2098,6 @@ fn determine_hypothetical_cross_size(
         {
             continue;
         }
-
-        // The available space passed to the child excludes the child's margins
-        let child_available_main =
-            (constants.container_size.main(constants.dir) - child.margin.main_axis_sum(constants.dir)).max(0.0).into();
 
         // Sizes transferred through the aspect ratio clamp the hypothetical cross size
         // https://github.com/w3c/csswg-drafts/issues/10997
@@ -2043,12 +2122,6 @@ fn determine_hypothetical_cross_size(
         // fit-content(...)) determines the available space constraint the item is measured under.
         // The `stretch` keyword is not resolved here: it stretches to the flex line, which is
         // handled in `determine_used_cross_size`
-        let cross_stretch_size = constants
-            .node_inner_size
-            .cross(constants.dir)
-            .map(|val| constants.divided_cross_space(val))
-            .maybe_sub(child.margin.cross_axis_sum(constants.dir))
-            .maybe_max(0.0);
         let child_available_cross = match resolve_sizing_keyword(
             child.size_style.cross(constants.dir),
             cross_stretch_size,
@@ -2297,10 +2370,14 @@ fn determine_used_cross_size(
                     // (its width) on all four sides, not against its height for the top/bottom sides
                     let box_sizing_adjustment = child.box_sizing_adjustment(&child_style);
 
-                    let max_size_ignoring_aspect_ratio = child_style
+                    let mut max_size_ignoring_aspect_ratio = child_style
                         .max_size()
                         .maybe_resolve(constants.node_inner_size, |val, basis| tree.calc(val, basis))
                         .maybe_add(box_sizing_adjustment);
+                    // A keyword max cross size was resolved (without aspect ratio) on the item
+                    if child.max_size_style.cross(constants.dir).is_sizing_keyword() {
+                        max_size_ignoring_aspect_ratio.set_cross(constants.dir, child.max_size.cross(constants.dir));
+                    }
 
                     (line_cross_size - child.margin.cross_axis_sum(constants.dir)).max(0.0).maybe_clamp(
                         child.min_size.cross(constants.dir),
