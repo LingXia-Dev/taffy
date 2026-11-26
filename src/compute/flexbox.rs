@@ -876,10 +876,12 @@ fn generate_anonymous_flex_items(
                     .min_size()
                     .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
                     .maybe_add(box_sizing_adjustment),
-                max_size: child_style
-                    .max_size()
-                    .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
-                    .maybe_add(box_sizing_adjustment),
+                max_size: transfer_max_size(
+                    child_style.max_size().maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis)),
+                    child_style.size(),
+                    aspect_ratio,
+                )
+                .maybe_add(box_sizing_adjustment),
                 aspect_ratio,
 
                 relative_inset: if child_style.position() == Position::Relative {
@@ -3561,6 +3563,20 @@ mod balance {
                 );
             }
         }
+    }
+}
+
+/// A definite max size transfers through `aspect-ratio` to an axis whose preferred size is
+/// `auto` and has no max of its own (CSS Sizing 4, "transferred size suggestion").
+fn transfer_max_size(
+    max_size: Size<Option<f32>>,
+    size: Size<Dimension>,
+    aspect_ratio: Option<f32>,
+) -> Size<Option<f32>> {
+    let transferred = max_size.maybe_apply_aspect_ratio(aspect_ratio);
+    Size {
+        width: max_size.width.or(transferred.width.filter(|_| size.width.is_auto())),
+        height: max_size.height.or(transferred.height.filter(|_| size.height.is_auto())),
     }
 }
 

@@ -39,6 +39,15 @@ fn column_height(shrink: f32, item_max_height: Option<f32>) -> (f32, Size<f32>) 
 }
 
 #[test]
+fn max_width_transfers_through_aspect_ratio_to_the_auto_height() {
+    for shrink in [0.0, 1.0] {
+        let (column, item) = column_height(shrink, None);
+        assert_eq!(item, Size { width: 240.0, height: 240.0 }, "shrink {shrink}");
+        assert_eq!(column, 240.0, "shrink {shrink}");
+    }
+}
+
+#[test]
 fn a_non_shrinking_items_basis_contribution_is_capped_by_its_max_size() {
     let (column, item) = column_height(0.0, Some(240.0));
     assert_eq!(item.height, 240.0);
