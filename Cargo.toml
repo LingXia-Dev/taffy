@@ -1,5 +1,5 @@
 [package]
-name = "taffy"
+name = "lingxia-taffy"
 version = "0.16.0"
 authors = [
     "Alice Cecile <alice.i.cecile@gmail.com>",
@@ -8,12 +8,15 @@ authors = [
 ]
 edition = "2024"
 rust-version = "1.85"
-include = ["src/**/*", "examples/**/*", "Cargo.toml", "README.md"]
-description = "A flexible UI layout library "
-repository = "https://github.com/DioxusLabs/taffy"
+include = ["src/**/*", "examples/**/*", "Cargo.toml", "README.md", "LINGXIA.md"]
+description = "Taffy, a flexible UI layout library, with the layout fixes LingXia depends on"
+repository = "https://github.com/LingXia-Dev/taffy"
 keywords = ["cross-platform", "layout", "flexbox", "css-grid", "grid"]
 categories = ["gui"]
 license = "MIT"
+
+[lib]
+name = "taffy"
 
 [dependencies]
 document-features = { version = "0.2.7", optional = true }
@@ -94,7 +97,7 @@ roxmltree = "0.21.1"
 taffy_test_helpers = { path = "tests/common"}
 
 # Enable default features for tests and examples
-taffy = { path = ".", features = ["parse"] }
+taffy = { package = "lingxia-taffy", path = ".", features = ["parse"] }
 
 [profile.release]
 lto = true
